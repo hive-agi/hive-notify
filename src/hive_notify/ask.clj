@@ -63,6 +63,17 @@
   [backend question]
   (contains? (answer-kinds backend) (question-kind question)))
 
+(defprotocol IAskSurface
+  (human-surface? [backend]
+    "True when an answer from `backend` exists only after a person acts on a
+     device. A backend that does not implement this is not a human surface."))
+
+(extend-protocol IAskSurface
+  nil
+  (human-surface? [_] false)
+  Object
+  (human-surface? [_] false))
+
 (defn choice-id?
   "A choice id: an unqualified keyword of lowercase letters, digits and dashes."
   [x]

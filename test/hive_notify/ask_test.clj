@@ -4,7 +4,13 @@
   (:require [clojure.test :refer [deftest is testing]]
             [hive-spi.notify :as notify]
             [hive-notify.ask :as ask]
+            [hive-notify.backends.cli :as cli]
             [hive-notify.backends.desktop :as desktop]
+            [hive-notify.backends.dialog :as dialog]
+            [hive-notify.backends.ntfy :as ntfy]
+            [hive-notify.backends.sound :as sound]
+            [hive-notify.backends.widget :as widget]
+            [hive-notify.inbox :as inbox]
             [hive-notify.registry :as registry]
             [hive-notify.shell :as sh]))
 
@@ -123,6 +129,69 @@
                                       (dissoc question :summary))]
       (is (nil? (:answer r)))
       (is (not @called)))))
+
+(defn- human-fake [id available? answer-fn]
+  (reify
+    notify/INotify
+    (notify-id [_] id)
+    (backend-available? [_] available?)
+    (accepts? [_ _] true)
+    (notify! [_ _] {:delivered? false :backend id})
+    ask/IAskSurface
+    (human-surface? [_] true)
+    ask/IAsk
+    (ask! [_ q] (answer-fn q))))
+
+(deftest ask-first-names-the-backend-that-answered-and-whether-it-is-a-human-surface
+  (testing "an undeclared backend is not a human surface"
+    (let [r (registry/ask-first! [(fake :auto true (fn [_] {:answer :yes :backend :auto}))] question)]
+      (is (= {:answer :yes :backend :auto :human-surface? false}
+             (select-keys r [:answer :backend :human-surface?])))))
+  (testing "a declared backend is"
+    (let [r (registry/ask-first! [(human-fake :phone true (fn [_] {:answer :yes :backend :phone}))]
+                                 question)]
+      (is (= {:answer :yes :backend :phone :human-surface? true}
+             (select-keys r [:answer :backend :human-surface?])))))
+  (testing "a backend cannot claim the flag through its answer"
+    (let [r (registry/ask-first! [(fake :liar true (fn [_] {:answer :yes :backend :liar
+                                                            :human-surface? true}))]
+                                 question)]
+      (is (= :yes (:answer r)))
+      (is (= :liar (:backend r)))
+      (is (false? (:human-surface? r)))))
+  (testing "the flag is the answering backend's, whichever of the two answers"
+    (let [slow  (fn [_] (try (Thread/sleep 3000) {:answer :no}
+                             (catch InterruptedException _ {:answer nil})))
+          quick (fn [_] (Thread/sleep 50) {:answer :yes})
+          q     (assoc question :timeout-ms 3000)
+          r1    (registry/ask-first! [(human-fake :human true slow) (fake :auto true quick)] q)
+          r2    (registry/ask-first! [(human-fake :human true quick) (fake :auto true slow)] q)]
+      (is (= {:backend :auto :human-surface? false} (select-keys r1 [:backend :human-surface?])))
+      (is (= {:backend :human :human-surface? true} (select-keys r2 [:backend :human-surface?])))
+      (is (= #{:human :auto} (set (:asked r1)) (set (:asked r2))))))
+  (testing "no answer is never a human surface"
+    (let [r (registry/ask-first! [(human-fake :mute true (fn [_] (Thread/sleep 3000) {:answer :yes}))]
+                                 (assoc question :timeout-ms 100))]
+      (is (= {:answer nil :backend nil :human-surface? false}
+             (select-keys r [:answer :backend :human-surface?]))))
+    (is (false? (:human-surface? (registry/ask-first! [] question))))
+    (is (false? (:human-surface? (registry/ask-first! [(human-fake :x true (constantly {:answer :yes}))]
+                                                      (dissoc question :summary)))))))
+
+(deftest only-surfaces-a-person-acts-on-are-declared
+  (let [dialog (dialog/dialog-backend)]
+    (doseq [[b want] [[(desktop/desktop-backend {:os-kind :linux}) true]
+                      [dialog true]
+                      [(ntfy/ntfy-backend {}) true]
+                      [(inbox/backend {:available? (constantly false)} dialog) true]
+                      [(inbox/backend {:available? (constantly false)}
+                                      (fake :stub true (constantly {:answer :yes}))) false]
+                      [(sound/sound-backend {:os-kind :linux}) false]
+                      [(widget/widget-backend) false]
+                      [(cli/cli-backend) false]
+                      [(fake :stub true (constantly {:answer :yes})) false]
+                      [nil false]]]
+      (is (= want (ask/human-surface? b)) (pr-str (some-> b notify/notify-id))))))
 
 (defn- bus [calls id r]
   [id (fn [q app t] (swap! calls conj [id q app t]) r)])

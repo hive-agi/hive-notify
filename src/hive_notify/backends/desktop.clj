@@ -111,6 +111,9 @@
         {:delivered? (= 0 exit) :backend :desktop :detail {:exit exit :err err}})
       {:delivered? false :backend :desktop :detail {:reason :unsupported-os :os os-kind}}))
 
+  ask/IAskSurface
+  (human-surface? [_] true)
+
   ask/IAsk
   (ask! [_ question]
     (cond
