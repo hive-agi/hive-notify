@@ -213,6 +213,9 @@
   (notify! [_ _]
     {:delivered? false :backend :dialog :detail {:reason :ask-only}})
 
+  ask/IAskSurface
+  (human-surface? [_] true)
+
   ask/IAskKinds
   (answer-kinds [_]
     (into #{} (for [[id kind] (keys (methods invocation))

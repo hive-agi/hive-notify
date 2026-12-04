@@ -209,6 +209,8 @@
      (backend-available? [_] (or (available?) (notify/backend-available? fallback)))
      (accepts? [_ _] false)
      (notify! [_ _] {:delivered? false :backend :dialog :detail {:reason :ask-only}})
+     ask/IAskSurface
+     (human-surface? [_] (ask/human-surface? fallback))
      ask/IAskKinds
      (answer-kinds [_] (if (available?) #{:choice :text} (ask/answer-kinds fallback)))
      ask/IAsk
