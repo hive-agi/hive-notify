@@ -152,9 +152,11 @@
 ;; xmessage: buttons only, so it never asks for text.
 
 (defmethod invocation [:xmessage :choice] [_ {:keys [choices] :as q} ms]
-  {:args ["xmessage" "-center" "-print" "-timeout" (seconds ms)
-          "-buttons" (str/join "," (map xmessage-label (labels choices)))
-          (prompt q)]})
+  {:args (-> ["xmessage" "-center" "-print" "-timeout" (seconds ms)
+              "-buttons" (str/join "," (map xmessage-label (labels choices)))]
+             (into (when-let [id (ask/safe-choice q)]
+                     ["-default" (xmessage-label (some (fn [[i l]] (when (= id i) l)) choices))]))
+             (conj (prompt q)))})
 
 (defmethod reading [:xmessage :choice] [_ {:keys [choices]} {:keys [out]}]
   (let [s (str/trim (str out))]
@@ -190,15 +192,23 @@
 
 (defn plan
   "Pure: how to ask `question`. Either {:refusal <reason>} or
-   {:tool <DialogTool> :timeout-ms ms :command {:args .. :input ..}}."
+   {:tool <DialogTool> :timeout-ms ms :question q :command {:args .. :input ..}}.
+
+   The refusal is the default: `q` is `question` with its safe choice (see
+   `hive-notify.ask/safe-choice`, Deny on a consent ask) moved first, so the
+   button zenity focuses and the row rofi and dmenu preselect is the refusal,
+   and xmessage marks it -default. Enter or a stray key press denies; Allow
+   takes an explicit click or selection. Read the answer against `q`: rofi
+   answers by index."
   [{:keys [tools probe display?]} question]
   (let [tool (pick-tool tools probe question)
-        ms   (ask/timeout-ms question)]
+        ms   (ask/timeout-ms question)
+        q    (when (ask/valid-question? question) (ask/safe-first question))]
     (cond
-      (not (ask/valid-question? question)) {:refusal :invalid-question}
-      (not (display?))                     {:refusal :no-display}
-      (nil? tool)                          {:refusal :no-dialog-program}
-      :else {:tool tool :timeout-ms ms :command (invocation tool question ms)})))
+      (nil? q)         {:refusal :invalid-question}
+      (not (display?)) {:refusal :no-display}
+      (nil? tool)      {:refusal :no-dialog-program}
+      :else {:tool tool :timeout-ms ms :question q :command (invocation tool q ms)})))
 
 ;; =============================================================================
 ;; Boundary
@@ -213,6 +223,9 @@
   (notify! [_ _]
     {:delivered? false :backend :dialog :detail {:reason :ask-only}})
 
+  ask/IAskSurface
+  (human-surface? [_] true)
+
   ask/IAskKinds
   (answer-kinds [_]
     (into #{} (for [[id kind] (keys (methods invocation))
@@ -222,11 +235,11 @@
 
   ask/IAsk
   (ask! [this question]
-    (let [{:keys [refusal tool timeout-ms command]} (plan this question)]
+    (let [{:keys [refusal tool timeout-ms command] q :question} (plan this question)]
       (if refusal
         {:answer nil :backend :dialog :detail {:reason refusal}}
         (let [r (ask-cmd (:args command) timeout-ms (:input command))]
-          {:answer  (when-not (:timed-out? r) (reading tool question r))
+          {:answer  (when-not (:timed-out? r) (reading tool q r))
            :backend :dialog
            :detail  {:tool (:bin tool) :kind (ask/question-kind question)
                      :exit (:exit r) :timed-out? (:timed-out? r)}})))))

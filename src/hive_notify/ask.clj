@@ -63,6 +63,17 @@
   [backend question]
   (contains? (answer-kinds backend) (question-kind question)))
 
+(defprotocol IAskSurface
+  (human-surface? [backend]
+    "True when an answer from `backend` exists only after a person acts on a
+     device. A backend that does not implement this is not a human surface."))
+
+(extend-protocol IAskSurface
+  nil
+  (human-surface? [_] false)
+  Object
+  (human-surface? [_] false))
+
 (defn choice-id?
   "A choice id: an unqualified keyword of lowercase letters, digits and dashes."
   [x]
@@ -89,6 +100,31 @@
                                     (string? (second c)) (not (str/blank? (second c)))))
                        choices)
                (apply distinct? (map first choices)))))))
+
+(def refusing-ids
+  "Choice ids that read as a refusal. The first of a question's choices with
+   one of these ids is its safe choice unless it names one with :safe-choice."
+  #{:deny :no :cancel :refuse :reject :decline :abort :stop})
+
+(defn safe-choice
+  "The id of the choice a stray key press may pick without harm: the
+   question's :safe-choice when it names one of its choices, else the first
+   choice whose id is in `refusing-ids`, else nil."
+  [{:keys [choices safe-choice]}]
+  (let [ids (map first choices)]
+    (or (some #{safe-choice} ids)
+        (some refusing-ids ids))))
+
+(defn safe-first
+  "`question` with its safe choice (see `safe-choice`) moved to the front of
+   :choices, so a surface that focuses or preselects its first entry picks
+   the refusal on Enter. Unchanged when it has no safe choice."
+  [{:keys [choices] :as question}]
+  (if-let [id (safe-choice question)]
+    (assoc question :choices (into (filterv #(= id (first %)) choices)
+                                   (remove #(= id (first %)))
+                                   choices))
+    question))
 
 (defn timeout-ms
   "The question's :timeout-ms, or `default-timeout-ms`."

@@ -114,6 +114,9 @@
                      :body    (str body)})]
         {:delivered? (ok-status? r) :backend :ntfy :detail (select-keys r [:status :error])})))
 
+  ask/IAskSurface
+  (human-surface? [_] true)
+
   ask/IAsk
   (ask! [this {:keys [summary body choices] :as question}]
     (cond

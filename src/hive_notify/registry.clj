@@ -85,30 +85,38 @@
 (defn ask-first!
   "Ask `question` (see hive-notify.ask) through every backend in `bs` that is
    available and can ask, all at once, and return the first answer:
-     {:answer <choice id or nil> :backend <backend-kw or nil> :asked [<backend-kw>]}.
+     {:answer <choice id or nil> :backend <backend-kw or nil> :asked [<backend-kw>]
+      :human-surface? <bool>}.
+   :human-surface? is `ask/human-surface?` of the backend object that answered,
+   never a key of its answer; false when nothing answered.
    The remaining askers are cancelled once one answers. An invalid question, no
    capable backend, no answer before the question's timeout, or backends that
    all fail give :answer nil. Never throws."
   ([question] (ask-first! (current-backends) question))
   ([bs question]
    (if-not (ask/valid-question? question)
-     {:answer nil :backend nil :asked [] :detail {:reason :invalid-question}}
+     {:answer nil :backend nil :asked [] :human-surface? false
+      :detail {:reason :invalid-question}}
      (let [askers (filterv (partial asker? question) bs)
            first! (promise)
            futs   (mapv (fn [b]
                           (future
                             (let [r (rescue {:answer nil} (ask/ask! b question))]
-                              (when (:answer r) (deliver first! r))
+                              (when (:answer r) (deliver first! [b r]))
                               r)))
                         askers)
            joined (future (doseq [f futs] (rescue nil @f)) (deliver first! nil))
            asked  (mapv #(rescue :unknown (notify/notify-id %)) askers)]
        (try
-         (let [r (deref first! (+ (ask/timeout-ms question) 1000) nil)]
-           {:answer (:answer r) :backend (:backend r) :asked asked})
+         (let [[b r] (deref first! (+ (ask/timeout-ms question) 1000) nil)]
+           {:answer         (:answer r)
+            :backend        (when b (rescue (:backend r) (notify/notify-id b)))
+            :asked          asked
+            :human-surface? (boolean (and b (rescue false (ask/human-surface? b))))})
          (catch InterruptedException interrupted
            (.interrupt (Thread/currentThread))
-           {:answer nil :backend nil :asked asked :detail {:reason :interrupted}})
+           {:answer nil :backend nil :asked asked :human-surface? false
+            :detail {:reason :interrupted}})
          (finally
            (future-cancel joined)
            (doseq [f futs] (future-cancel f))))))))
