@@ -33,7 +33,8 @@
     (is (= "zenity" (get-in r [:detail :tool])))
     (let [[args ms input] (first @calls)]
       (is (= "zenity" (first args)))
-      (is (= ["--extra-button" "Allow" "--extra-button" "Deny"] (take-last 4 args)))
+      (is (= ["--extra-button" "Deny" "--extra-button" "Allow"] (take-last 4 args))
+          "the refusal comes first, so it is the button zenity focuses")
       (is (= "5" (second (drop-while #(not= "--timeout" %) args))))
       (is (= 5000 ms))
       (is (nil? input)))))
@@ -45,8 +46,8 @@
 (deftest rofi-reads-the-choices-on-stdin-and-answers-by-index
   (let [calls (atom [])
         b     (backend ["rofi"] {:exit 0 :out "0\n" :timed-out? false} calls)]
-    (is (= :yes (:answer (ask/ask! b question))))
-    (is (= "Allow\nDeny\n" (nth (first @calls) 2)))
+    (is (= :no (:answer (ask/ask! b question))) "row 0 is the refusal")
+    (is (= "Deny\nAllow\n" (nth (first @calls) 2)))
     (testing "an escaped menu is no answer"
       (is (nil? (:answer (ask/ask! (backend ["rofi"] {:exit 1 :out "" :timed-out? false} (atom []))
                                    question)))))))
@@ -56,7 +57,9 @@
         q     (assoc question :choices [[:yes "Yes, run"] [:no "No: stop"]])
         b     (backend ["xmessage"] {:exit 101 :out "No  stop\n" :timed-out? false} calls)]
     (is (= :no (:answer (ask/ask! b q))))
-    (is (some #{"Yes  run,No  stop"} (ffirst @calls)))))
+    (is (some #{"No  stop,Yes  run"} (ffirst @calls)) "the refusal first")
+    (is (= "No  stop" (second (drop-while #(not= "-default" %) (ffirst @calls))))
+        "-default names the cleaned label")))
 
 (deftest a-timeout-is-no-answer
   (let [b (backend ["zenity"] {:exit -1 :out "Allow" :timed-out? true} (atom []))]
@@ -74,3 +77,60 @@
   (let [calls (atom [])]
     (is (nil? (:answer (ask/ask! (backend ["zenity"] {} calls) {:summary "" :choices []}))))
     (is (empty? @calls))))
+
+;; -----------------------------------------------------------------------------
+;; Deny is the default: Enter or a stray key press refuses; Allow is explicit.
+;; zenity --switch has no default response of its own: the dialog focuses its
+;; first response button, which Enter activates. rofi and dmenu preselect row
+;; 0. xmessage has no default unless -default names one.
+;; -----------------------------------------------------------------------------
+
+(def ^:private consent
+  "The consent ask hive-cloak and hive-knowledge send: Allow first."
+  {:summary "Waiver?" :choices [[:allow "Allow"] [:deny "Deny"]] :timeout-ms 5000})
+
+(defn- args-of [bins q]
+  (let [calls (atom [])]
+    (ask/ask! (backend bins {:exit 1 :out "" :timed-out? false} calls) q)
+    (first @calls)))
+
+(deftest deny-is-the-dialog-default
+  (testing "zenity: Deny is the first, focused, button"
+    (let [[args] (args-of ["zenity"] consent)]
+      (is (= ["--extra-button" "Deny" "--extra-button" "Allow"] (take-last 4 args)))
+      (is (some #{"--switch"} args) "no OK button of zenity's own to default to")))
+  (testing "rofi and dmenu: Deny is row 0, the preselected row"
+    (is (= "Deny\nAllow\n" (nth (args-of ["rofi"] consent) 2)))
+    (is (= "Deny\nAllow\n" (nth (args-of ["dmenu"] consent) 2))))
+  (testing "xmessage: Deny is the -default button Return activates"
+    (let [[args] (args-of ["xmessage"] consent)]
+      (is (= "Deny" (second (drop-while #(not= "-default" %) args)))))))
+
+(deftest enter-on-the-preselected-row-denies-and-allow-needs-a-choice
+  (let [run (fn [out] (:answer (ask/ask! (backend ["rofi"] {:exit 0 :out out :timed-out? false}
+                                                  (atom []))
+                                         consent)))]
+    (is (= :deny (run "0\n")) "Enter on the preselected row")
+    (is (= :allow (run "1\n")) "Allow is the row a person moves to")))
+
+(deftest zenity-reads-the-label-whatever-the-order
+  (let [run (fn [out] (:answer (ask/ask! (backend ["zenity"] {:exit 1 :out out :timed-out? false}
+                                                  (atom []))
+                                         consent)))]
+    (is (= :allow (run "Allow\n")))
+    (is (= :deny (run "Deny\n")))))
+
+(deftest the-safe-choice
+  (is (= :deny (ask/safe-choice consent)))
+  (is (= :no (ask/safe-choice question)))
+  (is (= :allow (ask/safe-choice (assoc consent :safe-choice :allow)))
+      "a question may name its own")
+  (is (= :deny (ask/safe-choice (assoc consent :safe-choice :nope)))
+      "a :safe-choice that names no choice is ignored")
+  (is (nil? (ask/safe-choice {:summary "s" :choices [[:a "A"] [:b "B"]]})))
+  (is (= [[:a "A"] [:b "B"]] (:choices (ask/safe-first {:summary "s" :choices [[:a "A"] [:b "B"]]})))
+      "no safe choice: order kept")
+  (is (= [[:deny "Deny"] [:allow "Allow"] [:later "Later"]]
+         (:choices (ask/safe-first (update consent :choices conj [:later "Later"])))))
+  (let [[args] (args-of ["xmessage"] {:summary "s" :choices [[:a "A"] [:b "B"]] :timeout-ms 5000})]
+    (is (not (some #{"-default"} args)) "no safe choice, no default")))

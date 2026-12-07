@@ -101,6 +101,31 @@
                        choices)
                (apply distinct? (map first choices)))))))
 
+(def refusing-ids
+  "Choice ids that read as a refusal. The first of a question's choices with
+   one of these ids is its safe choice unless it names one with :safe-choice."
+  #{:deny :no :cancel :refuse :reject :decline :abort :stop})
+
+(defn safe-choice
+  "The id of the choice a stray key press may pick without harm: the
+   question's :safe-choice when it names one of its choices, else the first
+   choice whose id is in `refusing-ids`, else nil."
+  [{:keys [choices safe-choice]}]
+  (let [ids (map first choices)]
+    (or (some #{safe-choice} ids)
+        (some refusing-ids ids))))
+
+(defn safe-first
+  "`question` with its safe choice (see `safe-choice`) moved to the front of
+   :choices, so a surface that focuses or preselects its first entry picks
+   the refusal on Enter. Unchanged when it has no safe choice."
+  [{:keys [choices] :as question}]
+  (if-let [id (safe-choice question)]
+    (assoc question :choices (into (filterv #(= id (first %)) choices)
+                                   (remove #(= id (first %)))
+                                   choices))
+    question))
+
 (defn timeout-ms
   "The question's :timeout-ms, or `default-timeout-ms`."
   [question]
