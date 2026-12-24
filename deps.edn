@@ -8,7 +8,7 @@
  ;; Published pins only. For local development against sibling working trees,
  ;; pass -Sdeps with :local/root overrides (or a gitignored local.deps.edn);
  ;; CI's declared-classpath gate never applies them.
- :deps {org.clojure/clojure {:mvn/version "1.12.6"}
+ :deps {org.clojure/clojure {:mvn/version "1.12.8"}
         io.github.hive-agi/hive-spi {:mvn/version "1.6.2"}
         io.github.hive-agi/hive-dsl {:mvn/version "0.8.4"}
         ;; In-process freedesktop D-Bus (pure JDK unix socket, no JNI).
@@ -32,7 +32,7 @@
   ;; so neither this alias nor ClojureScript is needed at runtime. Compile with:
   ;;   clojure -M:cljs -i script/compile_ask_inbox.clj
   :cljs {:extra-paths ["src-cljs"]
-         :extra-deps  {org.clojure/clojurescript {:mvn/version "1.12.134"}}}
+         :extra-deps  {org.clojure/clojurescript {:mvn/version "1.12.145"}}}
 
   :dev  {:extra-paths ["dev" "test"]
          :extra-deps  {org.clojure/test.check {:mvn/version "1.1.3"}}}
