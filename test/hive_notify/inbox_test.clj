@@ -131,6 +131,67 @@
         (is (= 5500 (deref budget 2500 nil)))
         (finally (future-cancel waiting))))))
 
+(defn- helpers-in-turn
+  "A launch fn that hands out `peers` one by one, then none, and counts."
+  [launches peers]
+  (fn [] (get peers (dec (swap! launches inc)))))
+
+(deftest a-window-that-dies-with-asks-open-is-started-once-more
+  (with-open [input-1 (PipedWriter.) input-2 (PipedWriter.) input-3 (PipedWriter.)]
+    (let [frames-1 (LinkedBlockingQueue.)
+          frames-2 (LinkedBlockingQueue.)
+          launches (atom 0)
+          fallbacks (atom 0)
+          backend (inbox/backend
+                    (inbox/manager
+                      {:available? (constantly true)
+                       :launch (helpers-in-turn launches
+                                                [(fake-helper input-1 frames-1)
+                                                 (fake-helper input-2 frames-2)
+                                                 (fake-helper input-3 (LinkedBlockingQueue.))])})
+                    (answerer :legacy (fn [_] (swap! fallbacks inc) {:answer :from-dialog})))
+          first-result (future (ask/ask! backend choice))]
+      (try
+        (emit! input-1 {:type "ready"})
+        (frame-with frames-1 1)
+        (let [second-result (future (ask/ask! backend typed))]
+          (try
+            (let [before (frame-with frames-1 2)]
+              (.close input-1)
+              (emit! input-2 {:type "ready"})
+              (let [after (frame-with frames-2 2)
+                    [a b] (:asks after)]
+                (testing "both open asks are in the new window, no dialog opened"
+                  (is (= 2 @launches))
+                  (is (= (mapv :id (:asks before)) (mapv :id (:asks after))))
+                  (is (zero? @fallbacks)))
+                (testing "the new window answers and withdraws them"
+                  (emit! input-2 {:type "answer" :id (:id b) :value "typed"})
+                  (is (= "typed" (:answer (deref second-result 2500 {}))))
+                  (is (= [(:id a)] (mapv :id (:asks (frame-with frames-2 1))))))
+                (testing "a second death of the window sends the ask to the dialog"
+                  (.close input-2)
+                  (is (= :from-dialog (:answer (deref first-result 2500 {}))))
+                  (is (= 2 @launches))
+                  (is (= 1 @fallbacks)))))
+            (finally (future-cancel second-result))))
+        (finally (future-cancel first-result))))))
+
+(deftest a-window-that-never-got-ready-is-not-started-again
+  (with-open [input (PipedWriter.)]
+    (let [launches (atom 0)
+          peer (fake-helper input (LinkedBlockingQueue.))
+          backend (inbox/backend
+                    (inbox/manager {:available? (constantly true)
+                                    :launch #(do (swap! launches inc) peer)})
+                    (answerer :legacy (constantly {:answer :from-dialog})))
+          waiting (future (ask/ask! backend choice))]
+      (try
+        (.close input)
+        (is (= :from-dialog (:answer (deref waiting 2500 {}))))
+        (is (= 1 @launches))
+        (finally (future-cancel waiting))))))
+
 (deftest a-deadline-withdraws-an-unanswered-row
   (with-open [input (PipedWriter.)]
     (let [frames (LinkedBlockingQueue.)
