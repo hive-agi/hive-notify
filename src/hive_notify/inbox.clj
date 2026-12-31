@@ -13,7 +13,10 @@
 ;; SPDX-License-Identifier: MIT
 ;; Copyright (c) 2026 hive-agi contributors
 
-(def ^:private startup-ms 2000)
+(def ^:private startup-ms
+  "How long a window may take to say \"ready\". One that cannot start ends its
+   stdout and is dropped at once, so only a slow host ever waits this long."
+  10000)
 (def ^:private helper-resource "hive_notify/ask_inbox.js")
 
 (defn- launch-gtk []
@@ -71,14 +74,33 @@
 (defn- remove-row [rows id]
   (filterv #(not= id (:id %)) rows))
 
-(defn- disconnect! [state helper]
+(declare start!)
+
+(defn- movable?
+  "Whether an open ask goes on in a new window when its own dies: once, and
+   only while it still has time."
+  [clock {:keys [moved? deadline]}]
+  (and (not moved?) (pos? (remaining-ms clock deadline))))
+
+(defn- disconnect!
+  "The window of `helper` is gone. When it had worked, start one more and move
+   its open asks there; each ask moves once. An ask that cannot move is
+   answered :unavailable, and its caller asks in the plain dialog."
+  [{:keys [state clock] :as inbox} helper]
   (let [disconnected?
         (locking state
           (let [{:keys [rows generation] active :helper} @state]
             (when (identical? helper active)
               (reset! state {:rows [] :generation generation :helper nil})
-              (doseq [{:keys [result]} rows]
-                (deliver result {:status :unavailable}))
+              (let [worked?  (true? (deref (:ready helper) 0 false))
+                    movable  (when worked? (filterv #(movable? clock %) rows))
+                    next-one (when (seq movable) (start! inbox))
+                    moved    (if next-one movable [])]
+                (when next-one
+                  (swap! state assoc :rows (mapv #(assoc % :moved? true) moved))
+                  (signal! next-one))
+                (doseq [{:keys [result]} (remove (set moved) rows)]
+                  (deliver result {:status :unavailable})))
               true)))]
     (when disconnected?
       (deliver (:ready helper) false)
@@ -103,7 +125,7 @@
                 (deliver result {:status :answered :answer answer})
                 (signal! helper)))))))))
 
-(defn- read-helper! [{:keys [state] :as inbox} helper]
+(defn- read-helper! [inbox helper]
   (try
     (with-open [reader ^BufferedReader (:from-helper helper)]
       (loop []
@@ -115,9 +137,9 @@
               "answer" (accept! inbox helper frame)
               nil))
           (recur))))
-    (finally (disconnect! state helper))))
+    (finally (disconnect! inbox helper))))
 
-(defn- write-helper! [{:keys [state clock]} helper]
+(defn- write-helper! [{:keys [state clock] :as inbox} helper]
   (try
     (with-open [writer ^Writer (:to-helper helper)]
       (when (deref (:ready helper) startup-ms false)
@@ -132,7 +154,7 @@
               (.write writer "\n")
               (.flush writer)
               (recur))))))
-    (finally (disconnect! state helper))))
+    (finally (disconnect! inbox helper))))
 
 (defn- start! [{:keys [state launch] :as inbox}]
   (when-let [pipes (try (launch) (catch Exception helper-unavailable nil))]
@@ -153,11 +175,15 @@
       (signal! helper)
       helper)))
 
-(defn- withdraw! [state helper id]
+(defn- withdraw!
+  "Take ask `id` out of the window that shows it now, which may be a later one
+   than the window it was registered in."
+  [state id]
   (locking state
-    (when (identical? helper (:helper @state))
-      (swap! state update :rows remove-row id)
-      (signal! helper))))
+    (let [{:keys [helper rows]} @state]
+      (when (and helper (some #(= id (:id %)) rows))
+        (swap! state update :rows remove-row id)
+        (signal! helper)))))
 
 (defn- wait-for-answer! [{:keys [state clock] :as inbox} question deadline]
   (let [id (str (random-uuid))
@@ -165,10 +191,10 @@
         row {:id id :deadline deadline :question question :result result
              :spans (markup/spans (:body question))}]
     (if (pos? (remaining-ms clock deadline))
-      (if-let [helper (register! inbox row)]
+      (if (register! inbox row)
         (try
           (deref result (remaining-ms clock deadline) {:status :timeout})
-          (finally (withdraw! state helper id)))
+          (finally (withdraw! state id)))
         {:status :unavailable})
       {:status :timeout})))
 
