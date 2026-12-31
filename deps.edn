@@ -1,10 +1,5 @@
 {:paths ["src" "resources"]
 
- ;; The private registry. Declared HERE, not only in a developer's user-level
- ;; deps.edn, so a cold clone and CI resolve hive-agi artifacts identically.
- ;; Credentials come from ~/.m2/settings.xml (server id "hive-gitea").
- :mvn/repos {"hive-gitea" {:url "https://gitea.hive-mcp.com/api/packages/hive-agi/maven"}}
-
  ;; Published pins only. For local development against sibling working trees,
  ;; pass -Sdeps with :local/root overrides (or a gitignored local.deps.edn);
  ;; CI's declared-classpath gate never applies them.
