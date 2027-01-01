@@ -1,5 +1,14 @@
 # hive-notify
 
+<!-- hive-badges -->
+
+[![Clojars Project](https://img.shields.io/clojars/v/io.github.hive-agi/hive-notify.svg)](https://clojars.org/io.github.hive-agi/hive-notify)
+[![cljdoc](https://cljdoc.org/badge/io.github.hive-agi/hive-notify)](https://cljdoc.org/d/io.github.hive-agi/hive-notify/CURRENT)
+[![release](https://github.com/hive-agi/hive-notify/actions/workflows/release.yml/badge.svg)](https://github.com/hive-agi/hive-notify/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+
+<!-- /hive-badges -->
+
 Notifications for Clojure programs: one message goes to every backend that can
 deliver it, and a question can wait for the answer of a person.
 
